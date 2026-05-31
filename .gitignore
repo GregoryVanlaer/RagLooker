@@ -8,3 +8,11 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Cache / generated artifacts (large)
+.cache/
+
+# SQLite databases
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
