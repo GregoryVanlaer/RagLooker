@@ -232,10 +232,99 @@ CATEGORY_INTENTS = {
         "canonical_title_terms": {"besiege", "scrap mechanic", "terratech", "gadgeteer", "trailmakers"},
     },
     "detective": {
-        "triggers": {"detective", "investigate", "investigation", "mystery", "case", "crime"},
+        "triggers": {
+            "detective",
+            "investigate",
+            "investigation",
+            "mystery",
+            "case",
+            "crime",
+            "clue",
+            "clues",
+            "murder",
+            "murders",
+            "solve",
+            "solving",
+        },
         "match_terms": {"detective", "mystery", "investigation", "crime", "noir"},
         "expansion": " detective mystery investigation crime noir narrative story rich clue case city",
-        "canonical_title_terms": {"disco elysium", "sherlock holmes", "chicken police", "lacuna"},
+        "canonical_title_terms": {
+            "disco elysium",
+            "sherlock holmes",
+            "chicken police",
+            "lacuna",
+            "obra dinn",
+            "golden idol",
+        },
+    },
+    "tactical_squad": {
+        "triggers": {
+            "squad",
+            "soldier",
+            "soldiers",
+            "turn",
+            "turns",
+            "tactical",
+            "tactics",
+            "command",
+            "commander",
+        },
+        "match_terms": {
+            "turn-based",
+            "tactical",
+            "strategy",
+            "military",
+            "squad-based",
+            "grid-based",
+            "war",
+        },
+        "expansion": (
+            " tactical squad turn based soldiers command grid based tactics strategy "
+            "xcom valkyria chronicles jagged alliance gears tactics"
+        ),
+        "canonical_title_terms": {
+            "xcom",
+            "valkyria chronicles",
+            "jagged alliance",
+            "gears tactics",
+            "into the breach",
+        },
+    },
+    "winter_survival": {
+        "triggers": {"winter", "cold", "scarce", "resources", "resource", "survive", "survival"},
+        "match_terms": {
+            "survival",
+            "crafting",
+            "resource management",
+            "open world survival craft",
+            "base building",
+        },
+        "expansion": (
+            " winter survival cold scarce resources resource management crafting "
+            "base building harsh weather shelter hunger"
+        ),
+        "canonical_title_terms": {
+            "the long dark",
+            "frostpunk",
+            "this war of mine",
+            "sons of the forest",
+            "subnautica",
+        },
+    },
+    "fishing_progression": {
+        "triggers": {"fishing", "fish", "relaxing", "relax", "cozy", "progression", "progress"},
+        "match_terms": {"fishing", "relaxing", "cozy", "simulation", "life sim", "casual"},
+        "expansion": (
+            " relaxing fishing progression cozy fishing sim upgrade collection "
+            "peaceful casual life sim"
+        ),
+        "canonical_title_terms": {
+            "dredge",
+            "fishing planet",
+            "stardew valley",
+            "moonglow bay",
+            "catch and cook",
+        },
     },
     "short_emotional": {
         "triggers": {"emotional", "short", "touching", "heartfelt"},
@@ -269,7 +358,7 @@ ENABLE_LLM_QUERY_PLANNING = os.environ.get("RAGLOOKER_ENABLE_LLM_QUERY_PLANNING"
     "true",
     "yes",
 }
-ENABLE_LLM_CONCEPT_EXPANSION = os.environ.get("RAGLOOKER_ENABLE_LLM_CONCEPT_EXPANSION", "0").strip().lower() in {
+ENABLE_LLM_CONCEPT_EXPANSION = os.environ.get("RAGLOOKER_ENABLE_LLM_CONCEPT_EXPANSION", "1").strip().lower() in {
     "1",
     "true",
     "yes",
@@ -286,6 +375,17 @@ ENABLE_LLM_ANSWER = os.environ.get("RAGLOOKER_ENABLE_LLM_ANSWER", "1").strip().l
     "true",
     "yes",
 }
+ENABLE_STRATEGY_ROUTER = os.environ.get("RAGLOOKER_ENABLE_STRATEGY_ROUTER", "1").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+ENABLE_LLM_STRATEGY_ROUTER = os.environ.get("RAGLOOKER_ENABLE_LLM_STRATEGY_ROUTER", "1").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+STRATEGY_ROUTER_LLM_THRESHOLD = float(os.environ.get("RAGLOOKER_STRATEGY_ROUTER_LLM_THRESHOLD", "0.72"))
 ENABLE_TIMING_DIAGNOSTICS = os.environ.get("RAGLOOKER_ENABLE_TIMING_DIAGNOSTICS", "1").strip().lower() in {
     "1",
     "true",
@@ -308,6 +408,29 @@ EMBEDDING_MODEL = os.environ.get("RAGLOOKER_EMBEDDING_MODEL", "nomic-embed-text"
 EMBEDDING_BATCH_SIZE = int(os.environ.get("RAGLOOKER_EMBEDDING_BATCH_SIZE", "64"))
 EMBEDDING_RETRIEVAL_WEIGHT = float(os.environ.get("RAGLOOKER_EMBEDDING_RETRIEVAL_WEIGHT", "0.25"))
 EMBEDDING_BACKEND = os.environ.get("RAGLOOKER_EMBEDDING_BACKEND", "faiss").strip().lower()
+# Embedding-based ("semantic") routing — see deterministic_strategy_plan. Compares
+# the query to abstract vs. concrete concept anchors and routes to the abstract
+# plan when the contrastive margin sim(abstract) - sim(concrete) clears the
+# threshold. Default ON in the final version (paired with the strategy router);
+# keyword matching stays the fallback when disabled or embeddings are unavailable.
+ENABLE_EMBEDDING_ROUTER = os.environ.get("RAGLOOKER_ENABLE_EMBEDDING_ROUTER", "1").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+# Margin threshold (not absolute cosine): abstract prompts score ~+0.02..+0.10,
+# concrete prompts ~-0.07..-0.10, so 0.0 separates them.
+EMBEDDING_ROUTER_THRESHOLD = float(os.environ.get("RAGLOOKER_EMBEDDING_ROUTER_THRESHOLD", "0.0"))
+ABSTRACT_ROUTER_ANCHOR = (
+    "a mentally demanding and complex experience that rewards strategic thinking, "
+    "meaningful choices and narrative depth over fast reflexes; atmospheric mood, "
+    "survival and scarce-resource pressure, slow progression, and an immersive "
+    "sense of place or emotion"
+)
+CONCRETE_ROUTER_ANCHOR = (
+    "a specific well-known video game, sports title, or franchise identified by "
+    "its name, genre, platform, or popularity"
+)
 EMBEDDING_BUILD_PROGRESS = os.environ.get("RAGLOOKER_EMBEDDING_BUILD_PROGRESS", "0").strip().lower() in {
     "1",
     "true",
@@ -487,6 +610,7 @@ class GameSearchEngine:
         self.current_review_scores: dict[str, float] = {}
         self.current_embedding_scores: dict[str, float] = {}
         self.current_query_plan: dict[str, Any] = {}
+        self.current_strategy_plan: dict[str, Any] = {}
         self.current_intent_tokens: set[str] = set()
         self.current_candidate_routes: dict[str, list[str]] = {}
         self.current_route_counts: dict[str, int] = {}
@@ -777,6 +901,7 @@ class GameSearchEngine:
     def search(self, query: str) -> dict[str, Any]:
         search_started = time.perf_counter()
         self.current_timing = {}
+        self.current_strategy_plan = self.route_strategy(query)
 
         step_started = time.perf_counter()
         candidates = self.retrieve_candidates(query)
@@ -813,18 +938,24 @@ class GameSearchEngine:
                 "query_planning_mode": self.last_query_planning_mode,
                 "llm_query_planning_enabled": ENABLE_LLM_QUERY_PLANNING,
                 "llm_concept_expansion_enabled": ENABLE_LLM_CONCEPT_EXPANSION,
+                "strategy_router_enabled": ENABLE_STRATEGY_ROUTER,
+                "llm_strategy_router_enabled": ENABLE_LLM_STRATEGY_ROUTER,
+                "strategy_plan": self.current_strategy_plan,
                 "query_plan": self.current_query_plan,
                 "candidate_route_counts": self.current_route_counts,
                 "candidate_routes": self.current_candidate_routes,
                 "ollama_model": OLLAMA_MODEL,
                 "ollama_temperature": OLLAMA_TEMPERATURE,
                 "llm_rerank_enabled": ENABLE_LLM_RERANK,
+                "effective_llm_rerank_enabled": ENABLE_LLM_RERANK and self.strategy_enabled("use_llm_rerank"),
                 "llm_rerank_candidate_count": LLM_RERANK_CANDIDATE_COUNT,
                 "llm_answer_enabled": ENABLE_LLM_ANSWER,
                 "timing_seconds": self.current_timing if ENABLE_TIMING_DIAGNOSTICS else {},
                 "max_games": MAX_GAMES if MAX_GAMES is not None else "all",
                 "review_retrieval_enabled": ENABLE_REVIEW_RETRIEVAL,
+                "effective_review_retrieval_enabled": ENABLE_REVIEW_RETRIEVAL and self.strategy_enabled("use_review_retrieval"),
                 "embedding_retrieval_enabled": ENABLE_EMBEDDING_RETRIEVAL,
+                "effective_embedding_retrieval_enabled": ENABLE_EMBEDDING_RETRIEVAL and self.strategy_enabled("use_embedding_retrieval"),
                 "embedding_model": EMBEDDING_MODEL,
                 "embedding_backend": EMBEDDING_BACKEND,
                 "embedding_backend_active": "faiss" if self.faiss_index is not None else "numpy",
@@ -841,6 +972,320 @@ class GameSearchEngine:
                 "note": "Hybrid BM25 retrieval over metadata and per-game review documents, plus metadata reranking. Answer generation uses Ollama with selected review snippets when available, otherwise a deterministic fallback.",
             },
         }
+
+    def route_strategy(self, query: str) -> dict[str, Any]:
+        deterministic_plan = self.deterministic_strategy_plan(query)
+        if not ENABLE_STRATEGY_ROUTER:
+            plan = dict(deterministic_plan)
+            plan["source"] = "disabled"
+            plan["strategy"] = "configured_pipeline"
+            plan["reason"] = "Strategy router disabled; using global environment flags."
+            return plan
+
+        plan = deterministic_plan
+        if (
+            ENABLE_LLM_STRATEGY_ROUTER
+            and deterministic_plan.get("confidence", 0.0) < STRATEGY_ROUTER_LLM_THRESHOLD
+        ):
+            try:
+                llm_plan = self.llm_strategy_plan(query, deterministic_plan)
+                plan = self.merge_strategy_plans(deterministic_plan, llm_plan)
+            except Exception as exc:
+                plan = dict(deterministic_plan)
+                plan["source"] = f"deterministic-fallback: {type(exc).__name__}"
+
+        plan["use_llm_query_planning"] = bool(plan.get("use_llm_query_planning")) and ENABLE_LLM_QUERY_PLANNING
+        plan["use_llm_concept_expansion"] = (
+            bool(plan.get("use_llm_concept_expansion"))
+            and ENABLE_LLM_CONCEPT_EXPANSION
+        )
+        plan["use_embedding_retrieval"] = (
+            bool(plan.get("use_embedding_retrieval"))
+            and ENABLE_EMBEDDING_RETRIEVAL
+            and self.embedding_matrix is not None
+        )
+        plan["use_review_retrieval"] = (
+            bool(plan.get("use_review_retrieval"))
+            and ENABLE_REVIEW_RETRIEVAL
+            and self.review_bm25 is not None
+        )
+        plan["use_llm_rerank"] = bool(plan.get("use_llm_rerank")) and ENABLE_LLM_RERANK
+        plan["profiles_available"] = ENABLE_GAME_PROFILES and bool(self.game_profiles)
+        plan["requested_profiles"] = bool(plan.get("prefer_profiles"))
+        plan["use_profiles"] = bool(plan.get("prefer_profiles")) and plan["profiles_available"]
+        return plan
+
+    def abstract_semantic_score(self, query: str) -> "float | None":
+        """Contrastive margin sim(abstract anchor) - sim(concrete anchor).
+
+        Positive => the query reads as an abstract/preference request; negative
+        => concrete franchise/sport/popularity. Returns None when embedding
+        routing is disabled or embeddings are unavailable so the caller falls
+        back to keyword matching.
+        """
+        if not ENABLE_EMBEDDING_ROUTER:
+            return None
+        cache = getattr(self, "_router_embed_cache", None)
+        if cache is None:
+            cache = {}
+            self._router_embed_cache = cache
+
+        def embed(text: str):
+            key = text.strip().lower()
+            if key in cache:
+                return cache[key]
+            try:
+                response = self.ollama_client.embed(model=EMBEDDING_MODEL, input=text, truncate=True)
+            except Exception:
+                return None
+            if not response.embeddings:
+                return None
+            vector = np.array(response.embeddings[0], dtype=np.float32)
+            norm = np.linalg.norm(vector)
+            if norm == 0:
+                return None
+            vector = vector / norm
+            cache[key] = vector
+            return vector
+
+        query_vec = embed(query)
+        abstract_vec = embed(ABSTRACT_ROUTER_ANCHOR)
+        concrete_vec = embed(CONCRETE_ROUTER_ANCHOR)
+        if query_vec is None or abstract_vec is None or concrete_vec is None:
+            return None
+        return float(np.dot(query_vec, abstract_vec) - np.dot(query_vec, concrete_vec))
+
+    def deterministic_strategy_plan(self, query: str) -> dict[str, Any]:
+        tokens = set(self.tokenize(query))
+        fallback_plan = self.fallback_query_plan(query)
+        keyword_profiles_signal = bool(
+            tokens
+            & {
+                "reflex",
+                "reflexes",
+                "demanding",
+                "mental",
+                "mentally",
+                "complex",
+                "complexity",
+                "strategic",
+                "strategy",
+                "systems",
+                "choices",
+                "choice",
+                "story",
+                "narrative",
+                "combat",
+                "progression",
+                "survive",
+                "survival",
+                "scarce",
+                "resources",
+            }
+        )
+        # Semantic fallback: if keywords miss, let an embedding similarity to the
+        # abstract concept anchor still route paraphrased abstract queries.
+        abstract_score = self.abstract_semantic_score(query)
+        embedding_profiles_signal = (
+            abstract_score is not None and abstract_score >= EMBEDDING_ROUTER_THRESHOLD
+        )
+        has_profiles_signal = keyword_profiles_signal or embedding_profiles_signal
+        profiles_signal_source = (
+            "keyword"
+            if keyword_profiles_signal
+            else "embedding"
+            if embedding_profiles_signal
+            else "none"
+        )
+        # The >=5 token guard exists to avoid keyword false positives on terse
+        # queries; an embedding match has already judged the query abstract, so
+        # let it through regardless of (stopword-stripped) length.
+        long_enough = len(tokens) >= 5 or embedding_profiles_signal
+        has_reference = bool(fallback_plan.get("referenced_entities"))
+        has_sport = bool(self.detect_sport_intents(tokens) or self.is_football_management_query_tokens(tokens))
+        has_popularity = fallback_plan.get("needs_popularity") or self.requests_popular(tokens)
+
+        base = {
+            "strategy": "quality_plus_default",
+            "source": "deterministic",
+            "confidence": 0.55,
+            "use_llm_query_planning": True,
+            "use_llm_concept_expansion": False,
+            "use_embedding_retrieval": True,
+            "use_review_retrieval": False,
+            "use_llm_rerank": True,
+            "prefer_profiles": False,
+            "reason": "Default to LLM planning, metadata/embedding retrieval, and LLM reranking.",
+        }
+
+        if self.is_vehicle_football_query_tokens(tokens):
+            return {
+                **base,
+                "strategy": "hybrid_vehicle_soccer",
+                "confidence": 0.95,
+                "use_llm_query_planning": True,
+                "use_embedding_retrieval": True,
+                "prefer_profiles": False,
+                "reason": "Vehicle plus football/soccer is a composed concept; avoid ordinary FIFA/EA football routing.",
+            }
+
+        if self.is_football_management_query_tokens(tokens):
+            return {
+                **base,
+                "strategy": "football_management",
+                "confidence": 0.92,
+                "use_llm_query_planning": True,
+                "use_embedding_retrieval": True,
+                "reason": "Football/soccer plus management terms should route to sports management, not direct match play.",
+            }
+
+        if self.is_generic_popularity_query(query):
+            return {
+                **base,
+                "strategy": "global_popularity",
+                "confidence": 0.9,
+                "use_embedding_retrieval": False,
+                "reason": "Generic popularity works best with global popularity and review/reception signals.",
+            }
+
+        if has_sport and has_popularity:
+            return {
+                **base,
+                "strategy": "popular_sport",
+                "confidence": 0.88,
+                "use_embedding_retrieval": False,
+                "reason": "Popular sport prompts benefit from canonical title/franchise hints and popularity-aware reranking.",
+            }
+
+        if has_reference:
+            return {
+                **base,
+                "strategy": "cultural_reference",
+                "confidence": 0.82,
+                "use_embedding_retrieval": False,
+                "reason": "Named cultural references usually need LLM title/franchise inference more than profile search.",
+            }
+
+        if has_profiles_signal and long_enough:
+            return {
+                **base,
+                "strategy": "abstract_profile_semantic",
+                "confidence": 0.78,
+                "use_llm_concept_expansion": True,
+                "use_embedding_retrieval": True,
+                "prefer_profiles": True,
+                "profiles_signal_source": profiles_signal_source,
+                "abstract_score": round(abstract_score, 3) if abstract_score is not None else None,
+                "reason": "Abstract preference/constraint language benefits from profile fields and semantic retrieval.",
+            }
+
+        if len(tokens) <= 3:
+            return {
+                **base,
+                "strategy": "short_ambiguous",
+                "confidence": 0.45,
+                "reason": "Short query has limited evidence; LLM router may refine if enabled.",
+            }
+
+        return base
+
+    def llm_strategy_plan(self, query: str, deterministic_plan: dict[str, Any]) -> dict[str, Any]:
+        content = self.call_ollama(
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        "You choose retrieval strategy for a Steam game recommender. "
+                        "Do not rewrite the query and do not recommend games. "
+                        "Choose which retrieval/planning tools should be active."
+                    ),
+                },
+                {"role": "user", "content": self.build_strategy_router_prompt(query, deterministic_plan)},
+            ],
+            json_format=True,
+            num_predict=180,
+        )
+        payload = json.loads(content)
+        allowed_strategies = {
+            "quality_plus_default",
+            "global_popularity",
+            "popular_sport",
+            "cultural_reference",
+            "abstract_profile_semantic",
+            "hybrid_vehicle_soccer",
+            "football_management",
+            "explicit_keyword",
+            "short_ambiguous",
+        }
+        strategy = str(payload.get("strategy") or deterministic_plan["strategy"]).lower().strip()
+        if strategy not in allowed_strategies:
+            strategy = deterministic_plan["strategy"]
+        return {
+            "strategy": strategy,
+            "source": f"llm:{OLLAMA_MODEL}",
+            "confidence": self.parse_float(payload.get("confidence"), deterministic_plan.get("confidence", 0.5)),
+            "use_llm_query_planning": self.parse_bool(payload.get("use_llm_query_planning"), True),
+            "use_llm_concept_expansion": self.parse_bool(payload.get("use_llm_concept_expansion"), False),
+            "use_embedding_retrieval": self.parse_bool(payload.get("use_embedding_retrieval"), True),
+            "use_review_retrieval": self.parse_bool(payload.get("use_review_retrieval"), False),
+            "use_llm_rerank": self.parse_bool(payload.get("use_llm_rerank"), True),
+            "prefer_profiles": self.parse_bool(payload.get("prefer_profiles"), False),
+            "reason": str(payload.get("reason") or "").strip()[:300],
+        }
+
+    @staticmethod
+    def build_strategy_router_prompt(query: str, deterministic_plan: dict[str, Any]) -> str:
+        return (
+            "User request:\n"
+            f"{query}\n\n"
+            "Choose one strategy and tool switches. Router rules:\n"
+            "- popular/franchise/sport/famous-title queries usually prefer LLM query planning, popularity/reception, and LLM reranking.\n"
+            "- abstract preference queries about reflex demand, mental difficulty, complexity, narrative choice, survival/resource pressure, or progression prefer profiles and embeddings.\n"
+            "- short hybrid concepts such as car football must preserve the composed meaning.\n"
+            "- review retrieval is noisy; use it only when player-language evidence is clearly helpful.\n"
+            "- concept expansion can help abstract intent, but avoid it for obvious sport, franchise, or generic popularity queries.\n\n"
+            f"Deterministic draft: {json.dumps(deterministic_plan, ensure_ascii=False)}\n\n"
+            "Return strict JSON only with this schema:\n"
+            "{"
+            '"strategy":"quality_plus_default|global_popularity|popular_sport|cultural_reference|abstract_profile_semantic|hybrid_vehicle_soccer|football_management|explicit_keyword|short_ambiguous",'
+            '"confidence":0.0,'
+            '"use_llm_query_planning":true,'
+            '"use_llm_concept_expansion":false,'
+            '"use_embedding_retrieval":true,'
+            '"use_review_retrieval":false,'
+            '"use_llm_rerank":true,'
+            '"prefer_profiles":false,'
+            '"reason":"brief"'
+            "}"
+        )
+
+    @staticmethod
+    def merge_strategy_plans(
+        deterministic_plan: dict[str, Any],
+        llm_plan: dict[str, Any],
+    ) -> dict[str, Any]:
+        if deterministic_plan.get("confidence", 0.0) >= 0.9:
+            merged = dict(deterministic_plan)
+            merged["source"] = f"{deterministic_plan.get('source')} guarded-over-llm"
+            return merged
+        merged = dict(deterministic_plan)
+        merged.update(llm_plan)
+        return merged
+
+    @staticmethod
+    def parse_float(value: Any, fallback: float) -> float:
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            return fallback
+        return max(0.0, min(parsed, 1.0))
+
+    def strategy_enabled(self, key: str) -> bool:
+        if not ENABLE_STRATEGY_ROUTER:
+            return True
+        if not self.current_strategy_plan:
+            return True
+        return bool(self.current_strategy_plan.get(key, True))
 
     def record_timing(self, name: str, started: float) -> None:
         if ENABLE_TIMING_DIAGNOSTICS:
@@ -867,10 +1312,14 @@ class GameSearchEngine:
         metadata_scores = self.bm25.get_scores(query_tokens)
         review_scores = (
             self.review_bm25.get_scores(query_tokens)
-            if self.review_bm25 is not None
+            if self.review_bm25 is not None and self.strategy_enabled("use_review_retrieval")
             else [0.0 for _ in self.records]
         )
-        embedding_scores = self.embedding_scores(expanded_query)
+        embedding_scores = (
+            self.embedding_scores(expanded_query)
+            if self.strategy_enabled("use_embedding_retrieval")
+            else None
+        )
         max_metadata = max(metadata_scores, default=0.0)
         max_review = max(review_scores, default=0.0)
         combined_scores = []
@@ -1359,8 +1808,13 @@ class GameSearchEngine:
     def plan_query(self, query: str) -> dict[str, Any]:
         step_started = time.perf_counter()
         fallback_plan = self.fallback_query_plan(query)
-        if not ENABLE_LLM_QUERY_PLANNING:
-            if ENABLE_LLM_CONCEPT_EXPANSION and self.should_use_llm_concept_expansion(query, fallback_plan):
+        use_llm_query_planning = ENABLE_LLM_QUERY_PLANNING and self.strategy_enabled("use_llm_query_planning")
+        use_llm_concept_expansion = (
+            ENABLE_LLM_CONCEPT_EXPANSION
+            and self.strategy_enabled("use_llm_concept_expansion")
+        )
+        if not use_llm_query_planning:
+            if use_llm_concept_expansion and self.should_use_llm_concept_expansion(query, fallback_plan):
                 try:
                     plan = self.apply_llm_concept_expansion(query, fallback_plan)
                     self.last_query_planning_mode = f"concept-llm:{OLLAMA_MODEL}"
@@ -1400,7 +1854,14 @@ class GameSearchEngine:
             self.record_timing("llm_query_planning", step_started)
             return fallback_plan
 
-        self.last_query_planning_mode = f"llm:{OLLAMA_MODEL}"
+        if use_llm_concept_expansion and self.should_use_llm_concept_expansion(query, plan):
+            try:
+                plan = self.apply_llm_concept_expansion(query, plan)
+                self.last_query_planning_mode = f"llm+concept:{OLLAMA_MODEL}"
+            except Exception:
+                self.last_query_planning_mode = f"llm:{OLLAMA_MODEL}"
+        else:
+            self.last_query_planning_mode = f"llm:{OLLAMA_MODEL}"
         self.current_query_plan = plan
         self.record_timing("llm_query_planning", step_started)
         return plan
@@ -2170,7 +2631,7 @@ class GameSearchEngine:
             for record in candidates
         ]
         ranked.sort(key=lambda item: item[1], reverse=True)
-        if ENABLE_LLM_RERANK:
+        if ENABLE_LLM_RERANK and self.strategy_enabled("use_llm_rerank"):
             return self.rerank_with_llm(query, ranked)
         self.last_ranking_mode = "deterministic"
         return ranked[:DEFAULT_MATCH_COUNT]
@@ -2568,6 +3029,7 @@ class GameSearchEngine:
         score += self.structured_intent_bonus(query_tokens, record)
         score += self.route_agreement_bonus(record.app_id)
         score -= self.weak_filler_penalty(query_tokens, record)
+        score -= self.negative_preference_penalty(query_tokens, record)
         if "free" in query_tokens and record.raw.get("price") != 0:
             score *= 0.85
         return score
@@ -2586,6 +3048,25 @@ class GameSearchEngine:
         if self.query_is_non_adult_context(query_tokens) and self.record_looks_adult(record):
             penalty += 0.28
         return penalty
+
+    @classmethod
+    def negative_preference_penalty(cls, query_tokens: set[str], record: GameRecord) -> float:
+        wants_less_combat = bool(query_tokens & {"without", "less", "little", "low", "avoid", "no"}) and bool(
+            query_tokens & {"combat", "fighting", "violent", "violence"}
+        )
+        if not wants_less_combat:
+            return 0.0
+
+        record_tokens = set(cls.tokenize(record.name))
+        for tag in record._normalize_tags(record.raw.get("tags")):
+            record_tokens.update(cls.tokenize(tag))
+        for genre in record.raw.get("genres", []):
+            record_tokens.update(cls.tokenize(str(genre)))
+        for category in record.raw.get("categories", []):
+            record_tokens.update(cls.tokenize(str(category)))
+
+        combat_terms = {"action", "combat", "fighting", "shooter", "fps", "violent", "violence", "war"}
+        return 0.10 if record_tokens & combat_terms else 0.0
 
     @staticmethod
     def query_is_non_adult_context(query_tokens: set[str]) -> bool:

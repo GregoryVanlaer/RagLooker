@@ -67,7 +67,6 @@ def main() -> None:
 
     output_path = OUTPUT_DIR / f"unseen_prompt_generalization_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
     output_path.write_text("\n".join(lines), encoding="utf-8")
-    print(f"Wrote {output_path}")
 
 
 if __name__ == "__main__":

@@ -7046,3 +7046,288 @@ embedding_backend: faiss
 ```
 
 The test fell back from LLM calls because Ollama was not reachable in that shell, but the default configuration itself was correct.
+
+## Part 47 - Strategy Router Comparison (Five Modes)
+
+### Goal
+
+We ran `compare_strategy_router.py` to test whether the strategy router and game profiles actually improve the final top-5, or mostly add latency, on top of the clean quality and quality-plus setups.
+
+### Setup
+
+The script runs the same 14 prompts through five staircase modes, each enabling one more layer than the previous one:
+
+```text
+quality_baseline      LLM planning + LLM rerank, no embeddings/profiles/router
+quality_plus          + review stats + FAISS embeddings
+router_deterministic  + deterministic strategy router + concept expansion
+router_llm            + LLM strategy router for low-confidence cases
+router_profiles       + game profiles available
+```
+
+LLM answer generation is disabled, so the comparison focuses on routing, retrieval, and reranking. All caches (embeddings, review stats) were warm.
+
+### Output file
+
+```text
+.cache/strategy_router_comparison_20260530_164712.txt
+```
+
+### Latency
+
+This run was slow end-to-end (about 2.4 hours of measured search time). Per-mode timing across the 14 prompts:
+
+| Mode | Mean total_search | Max | Sum |
+| --- | ---: | ---: | ---: |
+| quality_baseline | 111.1s | 158.2s | 1555.4s |
+| quality_plus | 113.0s | 156.0s | 1581.6s |
+| router_deterministic | 117.7s | 145.8s | 1648.4s |
+| router_llm | 140.8s | 214.9s | 1971.9s |
+| router_profiles | 130.4s | 188.2s | 1825.5s |
+
+Grand total measured search time across modes: about 8583s = 143 min.
+
+Two clear cost facts:
+
+- `router_llm` is the most expensive mode (mean 141s, max 215s) because it adds an extra LLM strategy-router call plus LLM concept expansion, and it triggered several `llm:llama3.1:8b+json-repair` retries.
+- Even `quality_baseline` averaged ~111s per prompt here, far slower than earlier light-config runs. The latency is dominated by repeated `llama3.1:8b` CPU calls (planning + rerank, plus concept expansion in router modes), not by data loading, since caches were warm.
+
+### Quality: does the router change the #1?
+
+For 6 of 14 prompts every mode returned the same top-1:
+
+```text
+a popular basketball game            -> NBA 2K25
+a football game most people would know -> FIFA 22
+I want to use my batmobile           -> Batman: Arkham Knight
+I want something mentally demanding   -> XCOM: Chimera Squad
+command a squad of soldiers turn by turn -> XCOM: Chimera Squad
+survive in winter and manage scarce resources -> Frostpunk 2
+```
+
+These are popular / franchise / named-reference prompts. The router and profiles add 10-40% latency with no top-1 benefit, confirming the earlier conclusion that the clean baseline or quality-plus is the right setup for this query family.
+
+For the other 8 prompts the top-1 (or the surfaced set) differed by mode. The meaningful cases:
+
+- `Give me a game where I can solve murders without much combat.` This is the clearest router win. `quality_baseline` returned mostly Sherlock Holmes adventure titles, while `router_deterministic` surfaced `Return of the Obra Dinn` and `The Case of the Golden Idol` at the top, and `router_llm` led with `The Case of the Golden Idol`. Pure-deduction, combat-free games match the "without much combat" constraint better. The router's `abstract_profile_semantic` strategy promoted exactly the games the baseline buried.
+
+- `car football` Compositional query with the target game (Rocket League) absent from the DB. `quality_baseline` and `router_profiles` returned `FIFA 22` at #1 (ordinary soccer, wrong intent), while `quality_plus`, `router_deterministic`, and `router_llm` returned `Golazo! Soccer League` and avoided the plain FIFA/EA trap. The router's stated reason ("avoid ordinary FIFA/EA football routing") matched its behavior. Supports the earlier lesson that short compositional queries need planner/router guardrails.
+
+- `build a spaceship from parts and test if it works` A router regression that the LLM router recovered. `quality_baseline`, `quality_plus`, `router_llm`, and `router_profiles` all kept `Kerbal Space Program` at #1 (the ideal answer), but `router_deterministic` demoted it and led with `Starship Corporation` (a management sim, weaker fit). The deterministic router's `quality_plus_default` route hurt here; the LLM router corrected it.
+
+- `feels like being lost in an alien ocean` All modes agreed on Subnautica at the top (profiles swapped to `Subnautica: Below Zero`), but the concept-expansion modes (`router_llm`, `router_profiles`) additionally surfaced atmospheric semantic matches such as `In Other Waters`, `Beyond Blue`, and `Harold Halibut`, giving a more varied set for an abstract mood query.
+
+- `build weird machines` (router_deterministic -> `Gadgeteer` vs baseline `Scrap Mechanic`) and `football club management` (sequel swap `WE ARE FOOTBALL 2024` vs `WE ARE FOOTBALL`) were cosmetic reorderings within an already-correct set.
+
+### Reliability note
+
+On `build weird machines`, `router_profiles` logged `planning=fallback-disabled, ranking=deterministic` (the LLM step was skipped and it fell back) yet still produced a strong result set in the fastest time of that prompt (41.8s). This is another data point for the deterministic-fallback robustness story.
+
+### Part 47 conclusion
+
+The strategy router earns its cost only on abstract constraint / mood prompts, where it can re-route to semantic/profile retrieval and surface games the keyword-led baseline misses (the murders/Obra Dinn case is the strongest example). On popular, franchise, and named-reference prompts it changes nothing except latency.
+
+Between the router variants, `router_deterministic` is the cheapest router and captures most of the wins, but it can regress strong baseline answers (the Kerbal Space Program case). `router_llm` fixes those regressions at a real latency cost (mean 141s, plus json-repair retries). `router_profiles` did not show a unique win on this 14-prompt set and occasionally fell back toward baseline behaviour, consistent with the known limited profile coverage (~1904 games).
+
+This matches and refines the existing project conclusion: no single setup wins everywhere. Use clean quality / quality-plus as the default; reserve the router (preferably the LLM router for stability) for abstract intent prompts where semantic re-routing pays off. The full latency cost makes the all-modes sweep an offline analysis tool, not an interactive path.
+
+## Part 48 - Embedding-Based Routing: Query Embeddings vs. Fixed Anchor Words
+
+### Motivation
+
+The deterministic strategy router decides "is this an abstract / preference query?" by **exact keyword matching**. In `deterministic_strategy_plan` it intersects the query tokens with a hardcoded set:
+
+```text
+reflex, reflexes, demanding, mental, mentally, complex, complexity,
+strategic, strategy, systems, choices, choice, story, narrative,
+combat, progression, survive, survival, scarce, resources
+```
+
+If any of those words appears (and the query has >= 5 tokens), the query routes to `abstract_profile_semantic`, which turns on concept expansion, embedding retrieval, and profile preference.
+
+The weakness is that this is **fixed-word matching**, not meaning. A query can be clearly abstract while using none of those exact words:
+
+```text
+"a game that feels like being lost in an alien ocean"
+"a calm game to unwind with after a long day"
+"a haunting atmosphere that sticks with you afterwards"
+```
+
+None of these contain a keyword from the set, so the keyword router lets them fall through to the generic plan. Earlier analysis (Part 47) showed only the expensive LLM strategy router rescued such queries, and even it did so inconsistently.
+
+### Idea: compare the query embedding to fixed concept anchors
+
+We already use embeddings for *retrieval* (matching a query vector against game vectors). The new idea is to use embeddings for *routing*: instead of asking "does the query contain word X", ask "does the query *mean* something abstract" by measuring its semantic similarity to a couple of fixed reference sentences.
+
+We define two fixed **anchor sentences** (constants in `recommender.py`):
+
+```text
+ABSTRACT_ROUTER_ANCHOR =
+  "a mentally demanding and complex experience that rewards strategic thinking,
+   meaningful choices and narrative depth over fast reflexes; atmospheric mood,
+   survival and scarce-resource pressure, slow progression, and an immersive
+   sense of place or emotion"
+
+CONCRETE_ROUTER_ANCHOR =
+  "a specific well-known video game, sports title, or franchise identified by
+   its name, genre, platform, or popularity"
+```
+
+These anchors are the embedding equivalent of the hardcoded keyword set: the abstract anchor is a prose description of everything the keyword list was trying to capture, and the concrete anchor describes the opposite kind of request (named games, sports, franchises, popularity).
+
+### How the score works (contrastive margin)
+
+`abstract_semantic_score(query)` embeds three texts with the same `nomic-embed-text` model used for retrieval — the query, the abstract anchor, the concrete anchor — L2-normalizes each (so a dot product equals cosine similarity), and returns:
+
+```text
+margin = cos(query, ABSTRACT_ROUTER_ANCHOR) - cos(query, CONCRETE_ROUTER_ANCHOR)
+```
+
+The **margin**, not the absolute similarity, is the key. We first tried a single anchor with an absolute cosine threshold, but it separated poorly: embeddings rate almost anything game-related as fairly similar to the abstract anchor, so a concrete query like "popular basketball game" still scored high in absolute terms. The *difference* between the two anchors separates cleanly:
+
+- abstract queries lean toward the abstract anchor -> margin positive
+- concrete queries lean toward the concrete anchor -> margin negative
+
+Measured margins (nomic-embed-text):
+
+```text
+abstract prompts:  about +0.04 .. +0.16
+concrete prompts:  about -0.04 .. -0.10
+```
+
+So a threshold of `0.0` sits cleanly between the two groups.
+
+### How it plugs into the router
+
+In `deterministic_strategy_plan`:
+
+```text
+keyword_profiles_signal   = query tokens intersect the hardcoded set   (old behavior)
+abstract_score            = abstract_semantic_score(query)             (new, may be None)
+embedding_profiles_signal = abstract_score is not None and abstract_score >= EMBEDDING_ROUTER_THRESHOLD
+has_profiles_signal       = keyword_profiles_signal OR embedding_profiles_signal
+```
+
+So the embedding signal is an **OR** alongside the keyword signal: either the exact words OR a sufficiently abstract meaning routes the query to `abstract_profile_semantic`. An embedding hit also waives the >= 5-token guard (a semantic match already establishes abstractness). The router records which signal fired via `profiles_signal_source` (`keyword` / `embedding` / `none`) and the `abstract_score`, so the decision is visible in the output.
+
+Crucially, this abstract branch sits **below** the franchise / sport / popularity branches (vehicle-football, football-management, generic-popularity, popular-sport, cultural-reference all return earlier). A concrete query matches one of those first and never reaches the embedding check — so the negative margin is a second safety net, not the only guard.
+
+### Configuration (default off)
+
+```text
+RAGLOOKER_ENABLE_EMBEDDING_ROUTER      default 0   (feature flag; off keeps old keyword-only behavior)
+RAGLOOKER_EMBEDDING_ROUTER_THRESHOLD   default 0.0 (margin threshold, on the contrastive scale above)
+```
+
+When the flag is off, `abstract_semantic_score` returns `None` immediately and the router behaves exactly as before. The two anchor vectors are embedded once and cached (`_router_embed_cache`), so the per-query cost is a single embedding call, not three — and no LLM generation call at all.
+
+### Why this is better than fixed words
+
+Fixed-word matching can only fire on the exact tokens someone thought to list; it is blind to paraphrase. Embedding the query and comparing it to a fixed *meaning* generalizes to phrasings the list never anticipated, while staying deterministic and cheap (one cached embed + two dot products) — unlike the LLM strategy router, which costs a full generation call and varies run to run.
+
+### Verification (mechanism)
+
+A direct check of `deterministic_strategy_plan` with the flag on (file-verified output) confirmed the routing decision:
+
+```text
+ABSTRACT (margin > 0 -> abstract_profile_semantic, signal=embedding):
+  margin=0.071  "a game that feels like being lost in an alien ocean"
+  margin=0.049  "a calm game to unwind with after a long day"
+  margin=0.163  "a haunting atmosphere that sticks with you afterwards"
+CONCRETE (not upgraded):
+  "a popular basketball game"  -> popular_sport     (signal=none)
+  "the most popular games"     -> global_popularity (signal=none)
+```
+
+So abstract paraphrases with no keyword overlap are caught by meaning, and concrete queries keep their existing routes.
+
+### Status
+
+An earlier comparison attempt was invalid (the test harness set the threshold to 0.55, which is impossible on the contrastive-margin scale, so the embedding arm upgraded 0/12); that bug is fixed (threshold 0.0).
+
+### Comparison results
+
+We ran `compare_router_abstract.py` over 12 deliberately abstract / figurative prompts that contain **none** of the hardcoded keywords, through three routers (`router_keyword`, `router_embedding`, `router_llm`), with LLM reranking disabled so the report isolates the routing decision and the retrieved candidates. Output (clean run, 0 errors):
+
+```text
+.cache/router_abstract_comparison_20260531_095717.txt
+```
+
+Abstract-route counts (how many of 12 prompts each router sent to `abstract_profile_semantic`) and mean latency:
+
+| Router | routed abstract | mean latency |
+| --- | ---: | ---: |
+| router_keyword | 0 / 12 | 78.9s |
+| router_embedding | 12 / 12 | 80.9s |
+| router_llm | 8 / 12 | 96.3s |
+
+- **router_keyword caught 0/12** — every prompt fell through to the generic `quality_plus_default` plan, confirming the keyword router's structural blind spot on paraphrased abstract queries.
+- **router_embedding caught 12/12** (all via `signal=embedding`, margins +0.008..+0.163), upgrading the plan on every prompt where the keyword router did not.
+- **router_llm caught 8/12**, missing four: *"I want to feel like a detective piecing together clues"*, *"a calm game to unwind with after a long day"*, *"I want to outwit my opponents with cleverness, not speed"*, and *"a haunting atmosphere that sticks with you afterwards"* (left on the generic plan). Same query family, inconsistent verdict — the non-determinism noted in Part 47.
+
+So on this set the embedding router has the **highest recall (12/12 vs 8/12)** and is **faster than the LLM router (80.9s vs 96.3s)**, while being fully deterministic and using no LLM generation call. (Note: the embedding router's mean latency is slightly above the keyword router's 78.9s — the extra cached embedding call — but it routes abstract where the keyword router never does.)
+
+### Result quality, not just labels
+
+Routing to `abstract_profile_semantic` also changed the retrieved games. Example — *"a game about quiet grief and slowly letting go"*:
+
+```text
+router_keyword : Before Your Eyes, Forgotten Hope, Pine: A Story of Loss, Leila, Carry Onward
+router_embedding: Before Your Eyes, Carry Onward, Leila, Reviver, Before I Forget
+```
+
+The embedding route dropped a weaker keyword hit (Forgotten Hope) and surfaced more on-theme memory/loss titles (Reviver, Before I Forget). Top-5 set overlaps (mean over 12 prompts): embedding-vs-keyword **2.58/5**, embedding-vs-LLM **1.50/5** — so the embedding router's results differ substantially from both; it is not merely relabeling the keyword set.
+
+### Part 48 conclusion
+
+Embedding-based routing closes the keyword router's blind spot on paraphrased abstract queries, and on this 12-prompt set it does so better than the LLM strategy router: higher recall (12/12 vs 8/12), lower latency (80.9s vs 96.3s), fully deterministic, and no LLM generation call. It reproduces the LLM router's Part 47 strength (re-routing abstract/mood queries to semantic retrieval) more cheaply and reliably. This refines Part 47's tentative "prefer the LLM router for stability": for *abstract-intent detection* the embedding router is the stronger and cheaper choice. It ships behind a default-off flag (`RAGLOOKER_ENABLE_EMBEDDING_ROUTER`), so existing behaviour is unchanged until enabled. Open follow-ups: a larger **concrete** control set to confirm precision (this run measured recall on abstract prompts; concrete queries were spot-checked separately and not wrongly upgraded), and possibly additional anchors (e.g. a dedicated mystery/deduction anchor) for finer routing.
+
+**Anchor-bounded caveat (added after Part 49 follow-up).** The 12/12 recall above was measured on prompts that are all mood / atmosphere / emotion flavored — i.e. semantically *adjacent to the single abstract anchor*. A later off-anchor test (Part 49) shows recall drops to 5/8 on abstract preferences that are unlike the anchor (art style, humor, customization, procedural replayability). So this result should be read as **"12/12 on anchor-adjacent abstract prompts,"** not "12/12 on abstract prompts in general." The embedding router widens the keyword router's blind spot but does not remove it — it moves the boundary from "exact listed words" to "near this one anchor sentence."
+
+## Part 49 - Routing Follow-ups: Off-Anchor Recall and LLM-Router Nondeterminism
+
+### Motivation
+
+Part 48 left two questions open: (1) the 12 test prompts, while sharing no literal words with the keyword set or anchor, were all in the anchor's mood/atmosphere theme — does the embedding router generalize to abstract queries *unlike* the anchor? (2) why did the LLM router miss 4/12 and run slowest? We ran a targeted diagnostic (`compare_router_abstract`-style, but isolating these two questions; results verified from file).
+
+### B1 - Off-anchor abstract prompts
+
+We tested 8 abstract / preference prompts deliberately far from the anchor's mood/survival/narrative theme (none share a keyword with the router). The embedding router caught **5/8**:
+
+```text
+margin=0.073  routed   a really satisfying economy loop
+margin=None   MISSED   gorgeous hand-drawn art
+margin=None   MISSED   a great sense of humor
+margin=None   MISSED   deep character customization
+margin=0.008  routed   the soundtrack carries the whole experience (barely)
+margin=0.047  routed   extremely responsive tight controls
+margin=0.078  routed   a huge open world to get lost in
+margin=None   MISSED   very replayable procedural generation
+```
+
+Concrete controls (basketball, most-popular, football) all correctly stayed non-abstract.
+
+The three misses are legitimate abstract preferences (aesthetics, humor, customization, procedural replayability) that are semantically distant from a mood/survival/narrative anchor, so their contrastive margin is <= 0 and they fall through to the generic plan. This confirms the design limit: **a single anchor only recognizes abstractness that resembles that anchor.** The embedding router inherits a wider version of the keyword router's blind spot, not a cure for it. The fix is multiple concept anchors (aesthetics, humor, mechanics-depth, replayability, ...) or a broader "abstract-preference vs. concrete-lookup" framing, with the route firing if the query clears any abstract anchor.
+
+### B2 - Why the LLM router missed (3 repeats per prompt)
+
+We re-ran the 4 prompts the LLM router missed in the Part 48 comparison through the router 3x each (llama3.1:8b, temp 0.2), capturing the raw JSON. There were no crashes or JSON failures — the misses are nondeterminism and shallow constrained-classification:
+
+```text
+detective piecing together clues : abstract, generic, abstract   -> 2/3 (flips run to run)
+calm game to unwind              : abstract, abstract, abstract   -> 3/3 (the single-shot run rolled unlucky)
+outwit opponents with cleverness : generic, generic, generic     -> 0/3 (reason text SAYS "abstract preference", label says generic)
+haunting atmosphere              : profiles(!), generic, abstract -> 1/3 (one invalid label -> silent fallback)
+```
+
+Three distinct failure modes, all evidenced:
+
+1. **Run-to-run nondeterminism even at temp 0.2** — the same prompt routes differently across identical calls (detective 2/3, haunting 1/3). A single-shot comparison therefore *undercounts* the LLM router; its 8/12 is partly luck. "calm game to unwind" actually routes abstract 3/3 here — it only missed in the comparison because that was one sample.
+2. **Reason/label mismatch** — for "outwit opponents" the model's own `reason` field says the query is an abstract preference, then it emits `quality_plus_default` anyway (0/3). An 8B model reasons about abstractness but doesn't reliably map it to the constrained label.
+3. **Invalid labels** — one "haunting atmosphere" run returned `strategy=profiles`, which is not in the allowed set, so the code silently falls back to the deterministic generic plan.
+
+The embedding router has none of these: a cosine margin is identical every run, cannot emit an out-of-set label, and cannot contradict its own stated reason.
+
+### Part 49 conclusion
+
+Both routers are bounded, in different ways. The embedding router is **deterministic but anchor-bounded** — perfect recall near its anchor, misses abstractness unlike it (5/8 off-anchor); widen it with more anchors. The LLM router is **broad but unreliable** — it can in principle recognize any abstractness, but at temp 0.2 on llama3.1:8b it flips run to run, mismatches reason vs. label, and occasionally emits invalid labels, so its per-call recall is low and noisy. For a deterministic, cheap default the embedding router (with additional anchors) is the better foundation; the LLM router would need a larger model, majority-vote-over-N, or strict label validation with retry to become dependable, all of which cost more.

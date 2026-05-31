@@ -370,11 +370,6 @@ def main() -> None:
     write_csv(csv_path, rows)
     write_markdown(markdown_path, rows)
 
-    print("\nSaved:")
-    print(f"- {json_path}")
-    print(f"- {csv_path}")
-    print(f"- {markdown_path}")
-
 
 def print_case(row: dict[str, Any]) -> None:
     print(f"\nQUERY: {row['query']}")

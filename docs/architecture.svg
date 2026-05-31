@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 880" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L7,3 L0,6 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="980" height="880" fill="#ffffff"/>
+  <text x="490" y="34" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">RAGLooker - Recommendation Pipeline</text>
+
+  <!-- edges (drawn first, under boxes) -->
+  <g stroke="#475569" stroke-width="1.6" fill="none">
+    <path d="M490,100 L490,124" marker-end="url(#arrow)"/>
+
+    <!-- fan-out from query planning to 4 retrieval routes -->
+    <path d="M490,186 L490,210 L142,210 L142,236" marker-end="url(#arrow)"/>
+    <path d="M490,186 L490,210 L374,210 L374,236" marker-end="url(#arrow)"/>
+    <path d="M490,186 L490,210 L606,210 L606,236" marker-end="url(#arrow)"/>
+    <path d="M490,186 L490,210 L838,210 L838,236" marker-end="url(#arrow)"/>
+
+    <!-- fan-in from 4 routes to merge -->
+    <path d="M142,320 L142,338 L490,338 L490,356" marker-end="url(#arrow)"/>
+    <path d="M374,320 L374,338 L490,338 L490,356"/>
+    <path d="M606,320 L606,338 L490,338 L490,356"/>
+    <path d="M838,320 L838,338 L490,338 L490,356"/>
+
+    <path d="M490,402 L490,440" marker-end="url(#arrow)"/>
+    <path d="M490,506 L490,540" marker-end="url(#arrow)"/>
+    <path d="M490,602 L490,636" marker-end="url(#arrow)"/>
+    <path d="M490,692 L490,726" marker-end="url(#arrow)"/>
+  </g>
+
+  <!-- User query -->
+  <rect x="390" y="56" width="200" height="44" rx="8" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/>
+  <text x="490" y="83" text-anchor="middle" font-size="14" font-weight="700" fill="#1e293b">User query</text>
+
+  <!-- Query planning -->
+  <rect x="330" y="124" width="320" height="62" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="490" y="150" text-anchor="middle" font-size="14" font-weight="700" fill="#1e293b">Query planning</text>
+  <text x="490" y="170" text-anchor="middle" font-size="11" fill="#475569">LLM plan  /  deterministic fallback</text>
+
+  <text x="490" y="202" text-anchor="middle" font-size="11" font-style="italic" fill="#64748b">expanded terms, exclusions, detected intent</text>
+
+  <!-- Retrieval routes -->
+  <rect x="34" y="236" width="216" height="84" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="142" y="272" text-anchor="middle" font-size="13" font-weight="700" fill="#1e293b">BM25</text>
+  <text x="142" y="290" text-anchor="middle" font-size="10.5" fill="#475569">metadata retrieval</text>
+
+  <rect x="266" y="236" width="216" height="84" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="374" y="272" text-anchor="middle" font-size="13" font-weight="700" fill="#1e293b">Structured intent</text>
+  <text x="374" y="290" text-anchor="middle" font-size="10.5" fill="#475569">+ popularity routes</text>
+
+  <rect x="498" y="236" width="216" height="84" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="606" y="266" text-anchor="middle" font-size="13" font-weight="700" fill="#1e293b">LLM title</text>
+  <text x="606" y="283" text-anchor="middle" font-size="10.5" fill="#475569">suggestions</text>
+  <text x="606" y="299" text-anchor="middle" font-size="9.5" fill="#64748b">(grounded in DB)</text>
+
+  <rect x="730" y="236" width="216" height="84" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="838" y="266" text-anchor="middle" font-size="13" font-weight="700" fill="#1e293b">FAISS semantic</text>
+  <text x="838" y="283" text-anchor="middle" font-size="10.5" fill="#475569">embeddings</text>
+  <text x="838" y="299" text-anchor="middle" font-size="9.5" fill="#64748b">nomic-embed-text</text>
+
+  <!-- Merge -->
+  <rect x="280" y="356" width="420" height="46" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="490" y="384" text-anchor="middle" font-size="13" font-weight="700" fill="#1e293b">Merge candidate routes  +  review-stat signals</text>
+
+  <!-- Deterministic scoring -->
+  <rect x="240" y="440" width="500" height="66" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="490" y="464" text-anchor="middle" font-size="14" font-weight="700" fill="#1e293b">Deterministic scoring</text>
+  <text x="490" y="482" text-anchor="middle" font-size="10.5" fill="#475569">relevance + metadata overlap + quality / popularity</text>
+  <text x="490" y="497" text-anchor="middle" font-size="10.5" fill="#475569">+ query constraints + route agreement</text>
+
+  <!-- LLM reranking -->
+  <rect x="240" y="540" width="500" height="62" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="490" y="566" text-anchor="middle" font-size="14" font-weight="700" fill="#1e293b">LLM reranking</text>
+  <text x="490" y="585" text-anchor="middle" font-size="10.5" fill="#475569">top-N candidates, strict JSON (repair, else deterministic fallback)</text>
+
+  <!-- LLM answer generation -->
+  <rect x="240" y="636" width="500" height="56" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="490" y="660" text-anchor="middle" font-size="14" font-weight="700" fill="#1e293b">LLM answer generation</text>
+  <text x="490" y="678" text-anchor="middle" font-size="10.5" fill="#475569">grounded only in the selected games</text>
+
+  <!-- Flask UI -->
+  <rect x="390" y="726" width="200" height="44" rx="8" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/>
+  <text x="490" y="753" text-anchor="middle" font-size="14" font-weight="700" fill="#1e293b">Flask UI</text>
+
+  <!-- Legend -->
+  <g font-size="11" fill="#334155">
+    <rect x="40" y="800" width="15" height="15" rx="3" fill="#dcfce7" stroke="#16a34a" stroke-width="1.3"/>
+    <text x="62" y="812">Deterministic</text>
+    <rect x="172" y="800" width="15" height="15" rx="3" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/>
+    <text x="194" y="812">Local LLM (llama3.1:8b)</text>
+    <rect x="370" y="800" width="15" height="15" rx="3" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.3"/>
+    <text x="392" y="812">Embedding model (nomic-embed-text)</text>
+    <rect x="660" y="800" width="15" height="15" rx="3" fill="#e2e8f0" stroke="#64748b" stroke-width="1.3"/>
+    <text x="682" y="812">I/O endpoint</text>
+  </g>
+  <text x="40" y="844" font-size="11" fill="#64748b">Default run: uv run app.py  /  quality-plus config  /  llama3.1:8b at T=0.2  /  ~39k games indexed</text>
+</svg>

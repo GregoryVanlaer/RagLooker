@@ -106,7 +106,6 @@ def main() -> None:
     safe_model_name = OLLAMA_MODEL.replace(":", "_").replace("/", "_")
     output_path = Path(f"evaluation_results_{safe_model_name}.md")
     output_path.write_text("\n".join(lines), encoding="utf-8-sig")
-    print(f"Wrote {output_path.resolve()}")
 
 
 if __name__ == "__main__":
